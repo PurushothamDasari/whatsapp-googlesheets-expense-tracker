@@ -1,16 +1,17 @@
+import json
 import os
 import re
 from datetime import datetime
-from fastapi import FastAPI, Request, Response, HTTPException
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request, Response
+from google.oauth2.service_account import Credentials
 import gspread
 import requests
-import os
-from dotenv import load_dotenv
-
-app = FastAPI()
 
 # Load variables from .env file if running locally
 load_dotenv()
+
+app = FastAPI()
 
 # Credentials loaded from environment variables
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "my_secret_wh_token_123")
@@ -19,8 +20,26 @@ PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID")
 SPREADSHEET_ID = os.getenv("SPREADSHEET_ID")
 
 # Google Sheets Setup
-gc = gspread.service_account(filename="service_account.json")
-sheet = gc.open_by_key(SPREADSHEET_ID).sheet1
+SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
+service_account_env = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
+
+if service_account_env:
+    # 🌐 Running on Render
+    creds_dict = json.loads(service_account_env)
+    creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
+else:
+    # 💻 Running Locally
+    creds = Credentials.from_service_account_file("service_account.json", scopes=SCOPES)
+
+# Authorize gspread client
+gc = gspread.authorize(creds)
+
+
+def get_sheet():
+    """Helper to safely fetch the sheet."""
+    if not SPREADSHEET_ID:
+        raise ValueError("SPREADSHEET_ID environment variable is missing!")
+    return gc.open_by_key(SPREADSHEET_ID).sheet1
 
 
 def send_whatsapp_message(to_number: str, message_text: str):
@@ -85,7 +104,7 @@ def parse_expense_message(text: str):
         "info": info,
         "amount": amount,
         "mode": mode,
-        "is_credit": is_credit
+        "is_credit": is_credit,
     }
 
 
@@ -105,7 +124,6 @@ async def verify_webhook(request: Request):
 async def handle_whatsapp_incoming(request: Request):
     data = await request.json()
     print("--- NEW WEBHOOK EVENT RECEIVED ---")
-    print(data)
 
     try:
         entries = data.get("entry", [])
@@ -113,8 +131,7 @@ async def handle_whatsapp_incoming(request: Request):
             changes = entry.get("changes", [])
             for change in changes:
                 val = change.get("value", {})
-                
-                # Check if payload contains an actual message
+
                 if "messages" in val:
                     for msg in val["messages"]:
                         from_number = msg.get("from")
@@ -139,11 +156,16 @@ async def handle_whatsapp_incoming(request: Request):
                                     now.strftime("%H:%M:%S"),
                                     debt_val,
                                     credit_val,
-                                    parsed["mode"]
+                                    parsed["mode"],
                                 ]
-                                
-                                sheet.append_row(row)
-                                reply = f"Logged {type_label} for {parsed['payee']}: ₹{parsed['amount']} ({parsed['info']}) via {parsed['mode']}"
+
+                                try:
+                                    sheet = get_sheet()
+                                    sheet.append_row(row)
+                                    reply = f"Logged {type_label} for {parsed['payee']}: ₹{parsed['amount']} ({parsed['info']}) via {parsed['mode']}"
+                                except Exception as sheet_err:
+                                    print(f"Google Sheet Error: {sheet_err}")
+                                    reply = "Expense parsed, but failed to log to Google Sheets. Check server logs."
                             else:
                                 reply = "Could not parse expense. Format examples:\n• Coffee 50\n• Yamini paid 100 for badminton"
 

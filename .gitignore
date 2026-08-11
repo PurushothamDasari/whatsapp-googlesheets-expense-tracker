@@ -1,0 +1,5 @@
+service_account.json
+venv/
+__pycache__/
+.vscode/
+.env

@@ -13,6 +13,10 @@ load_dotenv()
 
 app = FastAPI()
 
+@app.get("/health")
+async def health_check():
+    return {"status": "alive"}
+
 # Credentials loaded from environment variables
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "my_secret_wh_token_123")
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
